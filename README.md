@@ -4,8 +4,9 @@ The enzUI fork of [iced-rs/cryoglyph](https://github.com/iced-rs/cryoglyph),
 a GPU text renderer built on wgpu and cosmic-text. The Rust crate remains
 `cryoglyph`; the repository name distinguishes this fork from upstream.
 
-Changes include GPU copies on atlas growth, growth limits and statistics,
-cache-eviction regression tests, and combined baseline rounding.
+The fork preserves glyphs through GPU copies during atlas growth and shrinkage,
+exposes atlas statistics and growth limits, and rounds baseline and glyph offsets
+together.
 Upstream history, authorship and licenses are preserved.
 See [FORK.md](FORK.md), [validation](VALIDATION.md) and the
 [original upstream README](README.upstream.md).
@@ -23,8 +24,8 @@ Dependencies use public Git sources with full revision pins:
 
 | Dependency | Source revision |
 | --- | --- |
-| [enzim-wgpu](https://github.com/enz1m/enzim-wgpu) | `c62972c9be1326882c4b4f1939d8a2713e42d210` |
-| [enzim-cosmic-text](https://github.com/enz1m/enzim-cosmic-text) | `ad474131e52c0fde5979f8def2889489b50a0480` |
+| [enzim-wgpu](https://github.com/enz1m/enzim-wgpu) | `38c09dc3e4d3e6516cd9fadfbb39527fb79c03fc` |
+| [enzim-cosmic-text](https://github.com/enz1m/enzim-cosmic-text) | `6643670aa62e85c9a4a1a6fcb0424b36e2285ee5` |
 
 Applications using these types directly must use the same Git URL and revision
 to keep Rust types compatible. Pin this repository to a full commit too, and

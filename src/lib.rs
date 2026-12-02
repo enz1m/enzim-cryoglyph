@@ -47,9 +47,7 @@ pub(crate) struct GlyphDetails {
     atlas_id: Option<AllocId>,
     top: i16,
     left: i16,
-    /// The atlas generation in which `prepare` last touched this glyph. While
-    /// it equals the atlas's current generation, the glyph is in use this
-    /// frame and cannot be evicted (upstream cryoglyph f4e7e4e).
+    // A glyph used in the current generation cannot be evicted.
     last_used: usize,
 }
 

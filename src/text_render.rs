@@ -88,9 +88,7 @@ impl TextRenderer {
 
             for run in layout_runs {
                 for glyph in run.glyphs.iter() {
-                    // The baseline joins the glyph's own
-                    // rounding. Rounding `line_y` separately let two roundings
-                    // add up to a whole physical pixel of vertical error.
+                    // Combine baseline and glyph offsets before rounding to avoid pixel drift.
                     let physical_glyph = glyph.physical(
                         (text_area.left, text_area.top + run.line_y * text_area.scale),
                         text_area.scale,
@@ -173,7 +171,6 @@ impl TextRenderer {
                                 },
                             );
 
-                            // instrumentation.
                             inner.allocated_texels += (width * height) as u64;
                             inner.stats.glyphs_rasterized += 1;
                             inner.stats.glyph_queue_writes += 1;
@@ -191,8 +188,6 @@ impl TextRenderer {
                             )
                         } else {
                             let inner = &mut atlas.color_atlas;
-                            // The glyph was still rasterized,
-                            // it just has no pixels to upload.
                             inner.stats.glyphs_rasterized += 1;
                             inner.stats.glyphs_without_pixels += 1;
                             (GpuCacheStatus::SkipRasterization, None, inner)

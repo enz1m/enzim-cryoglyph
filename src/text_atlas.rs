@@ -13,29 +13,14 @@ use wgpu::{
 
 type Hasher = BuildHasherDefault<FxHasher>;
 
-/// Drop the least recently used *sized* glyph from `glyph_cache`, returning the
-/// atlas allocation it owned so the caller can deallocate it.
-///
-/// Unsized entries (`atlas_id == None`, a glyph that was rasterized but has no
-/// pixels) own no allocation, so they are popped and skipped. `None` means the
-/// cache cannot give anything back: it is empty, or the least recently used
-/// glyph is still in use this frame.
-///
-/// This is the eviction body lifted out of
-/// [`InnerAtlas::try_allocate`] unchanged — same `peek_lru`/`pop_lru` order,
-/// same in-use guards, same return conditions. Lifting it makes the `lru`
-/// operations the atlas depends on testable without a `wgpu` device, which is
-/// what lets the `lru 0.16 -> 0.18` security bump carry behavior evidence that
-/// does not require a GPU (see `FORK.md`).
+// Eviction stops at the current generation and skips entries with no allocation.
 pub(crate) fn evict_least_recently_used_entry(
     glyph_cache: &mut LruCache<CacheKey, GlyphDetails, Hasher>,
     generation: usize,
 ) -> Option<(AllocId, u64)> {
     let (_, mut value) = glyph_cache.peek_lru()?;
 
-    // Find a glyph with an actual size
     while value.atlas_id.is_none() {
-        // All sized glyphs are in use, cache is full
         if value.last_used == generation {
             return None;
         }
@@ -45,7 +30,6 @@ pub(crate) fn evict_least_recently_used_entry(
         (_, value) = glyph_cache.peek_lru()?;
     }
 
-    // All sized glyphs are in use, cache is full
     if value.last_used == generation {
         return None;
     }
@@ -64,21 +48,15 @@ pub(crate) fn evict_least_recently_used(
     evict_least_recently_used_entry(glyph_cache, generation).map(|(id, _)| id)
 }
 
-/// Instrumentation counters for a [`TextAtlas`].
-///
-/// Atlas growth used to re-rasterize and re-upload every
-/// cached glyph on the CPU. These counters make the mechanism observable, so a
-/// gate can assert that growth costs zero rasterizations.
+/// Cumulative activity counters and current texture sizes for a [`TextAtlas`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AtlasStatistics {
     /// Glyphs rasterized (`SwashCache::get_image_uncached`) while preparing
     /// text. Only glyphs that were not already in the atlas are counted.
     pub glyphs_rasterized: u64,
-    /// Of those, the glyphs whose bitmap was empty (a space, say) and so were
-    /// never uploaded. `glyphs_rasterized - glyphs_without_pixels` is the exact
-    /// number of glyph uploads a correct atlas performs.
+    /// Rasterized glyphs with empty bitmaps that require no upload.
     pub glyphs_without_pixels: u64,
-    /// Glyphs rasterized *again* because the atlas grew. This must stay `0`.
+    /// Re-rasterizations during growth, which preserves glyphs through GPU copies.
     pub glyphs_rerasterized_on_growth: u64,
     /// `Queue::write_texture` calls made to upload glyph bitmaps.
     pub glyph_queue_writes: u64,
@@ -133,9 +111,7 @@ pub(crate) struct InnerAtlas {
     /// Consecutive `trim()` calls during which this atlas was underutilized
     /// enough to shrink to a smaller power-of-two texture.
     pub underutilized_trims: u32,
-    /// Frame counter bumped by `trim`. A glyph whose `last_used` equals it was
-    /// touched since the last trim and is in use this frame. It replaces a
-    /// per-frame `HashSet` of in-use keys (upstream cryoglyph f4e7e4e).
+    // A matching last-used generation protects a glyph until the next trim.
     pub generation: usize,
     pub max_texture_dimension_2d: u32,
     /// The adapter's hard limit; `max_texture_dimension_2d` is the effective
@@ -146,9 +122,7 @@ pub(crate) struct InnerAtlas {
 
 impl InnerAtlas {
     const INITIAL_SIZE: u32 = 256;
-    /// Number of `trim()` cycles a glyph may sit unused before being evicted.
-    /// Trims follow drawn frames of every window sharing the atlas, so this is
-    /// a few seconds of continuous redraws.
+    // Trims count drawn frames across all windows sharing the atlas.
     pub(crate) const STALE_GRACE_TRIMS: usize = 240;
     /// Smallest atlas side that evicts stale glyphs. Below it a shrink saves
     /// too little memory to justify rasterizing evicted glyphs again.
@@ -226,12 +200,7 @@ impl InnerAtlas {
         }
     }
 
-    /// Caps atlas growth at `max_size` texels per side, clamped to the range
-    /// the atlas can actually honour: never above the adapter limit and never
-    /// below the current size, which is already allocated.
-    ///
-    /// A VRAM budget for the text atlas, and the only way to
-    /// exercise the exhaustion path on an adapter whose limit is 8192+.
+    // The adapter limit and existing allocation bound the requested cap.
     pub(crate) fn set_max_size(&mut self, max_size: u32) {
         self.max_texture_dimension_2d = max_size
             .min(self.adapter_max_texture_dimension_2d)
@@ -242,17 +211,7 @@ impl InnerAtlas {
         self.kind.num_channels()
     }
 
-    /// Grows the atlas, preserving every already-cached glyph with a single GPU
-    /// texture-to-texture copy.
-    ///
-    /// This used to allocate the replacement texture and then
-    /// walk `glyph_cache`, calling `SwashCache::get_image_uncached` and
-    /// `Queue::write_texture` once per cached glyph — an unbounded main-thread
-    /// CPU and upload spike at every 256 -> 512 -> 1024 ... boundary. The packer
-    /// grows in place and keeps every existing allocation at its current
-    /// coordinates, so copying the old `size x size` region to the origin of the
-    /// new texture reproduces the old contents exactly. It takes neither a
-    /// `FontSystem` nor a `SwashCache`, so growth *cannot* rasterize.
+    // The packer preserves existing glyph coordinates during growth.
     pub(crate) fn grow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
         if self.size >= self.max_texture_dimension_2d {
             self.stats.growth_failures += 1;
@@ -287,11 +246,7 @@ impl InnerAtlas {
         let old_texture = std::mem::replace(&mut self.texture, new_texture);
         let old_size = self.size;
 
-        // Preserve the cached glyphs with one GPU copy. Queue writes staged
-        // earlier this frame are flushed before the command buffers of the next
-        // submission, so glyphs uploaded moments ago are included. `old_texture`
-        // is dropped below, but wgpu keeps the resource alive until the
-        // submission that reads it has completed.
+        // Pending queue writes are flushed before the copy in the next submission.
         let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
             label: Some("cryoglyph atlas growth copy"),
         });
@@ -399,9 +354,7 @@ impl InnerAtlas {
         }
     }
 
-    /// Reallocates the atlas to a smaller power-of-two texture (`>= target_size`
-    /// and `< self.size`) and preserves every live glyph via GPU
-    /// texture-to-texture copies with zero CPU re-rasterization.
+    // Repack live glyphs at a smaller power of two, starting at `target_size`.
     fn shrink_to(&mut self, mut target_size: u32) -> bool {
         let mut live: Vec<(CacheKey, u16, u16, u16, u16, ContentType)> = self
             .glyph_cache
@@ -771,19 +724,7 @@ impl TextAtlas {
 
 #[cfg(test)]
 mod eviction_tests {
-    //! Renderer-independent behavior gates for the glyph cache's `lru` usage
-    //!.
-    //!
-    //! These drive the REAL [`evict_least_recently_used`] — the body
-    //! [`InnerAtlas::try_allocate`] calls — over the REAL cache type
-    //! (`LruCache<CacheKey, GlyphDetails, Hasher>`), performing the exact
-    //! operations and order the atlas performs: `unbounded_with_hasher`,
-    //! `get_or_insert` on insertion, `get` when a glyph is reused, then
-    //! `peek_lru`/`pop_lru` when the packer is full.
-    //!
-    //! BOUNDARY: this is the cache-eviction contract only. It allocates no
-    //! `wgpu` device, uploads nothing, and therefore says nothing about GPU
-    //! atlas growth or the texture-copy path; those require a working GPU.
+    //! Tests the cache eviction policy without allocating GPU textures.
 
     use super::*;
     use crate::{CacheKey, GlyphDetails, GpuCacheStatus};
@@ -801,8 +742,6 @@ mod eviction_tests {
         .0
     }
 
-    /// A glyph exactly as `text_render` builds it: `atlas_id = Some(..)` for a
-    /// glyph that owns atlas space, `None` for one rasterized without pixels.
     fn details(atlas_id: Option<AllocId>) -> GlyphDetails {
         GlyphDetails {
             width: 4,
@@ -815,8 +754,6 @@ mod eviction_tests {
         }
     }
 
-    /// The atlas's current frame and an earlier one: a glyph last used in
-    /// `STALE` is evictable during `NOW`.
     const NOW: usize = 7;
     const STALE: usize = 6;
 
@@ -828,7 +765,6 @@ mod eviction_tests {
         LruCache::unbounded_with_hasher(Hasher::default())
     }
 
-    /// The insertion the renderer performs (`get_or_insert`, never `insert`).
     fn insert(
         cache: &mut LruCache<CacheKey, GlyphDetails, Hasher>,
         glyph_id: u16,
@@ -863,8 +799,7 @@ mod eviction_tests {
         let first = insert(&mut cache, 1, Some(alloc(11)));
         let second = insert(&mut cache, 2, Some(alloc(22)));
 
-        // Reusing a cached glyph in a later frame goes through `get`, which is
-        // the ONLY thing that makes `first` newer than `second`.
+        // Reuse makes `first` more recent than `second` without reinserting it.
         assert!(cache.get(&first).is_some(), "the reused glyph is cached");
 
         let freed = evict_least_recently_used(&mut cache, NOW);
@@ -1184,9 +1119,7 @@ mod gpu_tests {
             atlas.trim();
         };
 
-        // Multi-language, multi-size burst corpus (Latin, CJK, Cyrillic, Greek, Arabic, Emoji)
-        // Generate enough distinct CJK + multi-script + color emoji glyphs across sizes 16..96px
-        // to drive both mask and color atlases well past 1024x1024.
+        // Multiple scripts and sizes fill both atlases past the shrink threshold.
         let cjk_block_1: String = (0x4E00u32..0x4EE0u32).filter_map(char::from_u32).collect();
         let cjk_block_2: String = (0x4EE0u32..0x4FC0u32).filter_map(char::from_u32).collect();
         let emoji_block: String = (0x1F600u32..0x1F650u32)
@@ -1217,7 +1150,6 @@ mod gpu_tests {
             }
         }
 
-        // Steady-state small UI text
         let mut ui_buf = Buffer::new(&mut font_system, Metrics::new(14.0, 20.0));
         ui_buf.set_size(Some(480.0), Some(100.0));
         ui_buf.set_text(
@@ -1235,7 +1167,6 @@ mod gpu_tests {
             let mut renderer =
                 TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
 
-            // Phase 1: Burst of many sizes and languages
             for chunk in burst_buffers.chunks(4) {
                 render_once(
                     &mut atlas,
@@ -1254,7 +1185,6 @@ mod gpu_tests {
                 peak_stats.mask_size
             );
 
-            // Phase 2: Switch to steady-state UI text and capture reference frame BEFORE shrink
             render_once(
                 &mut atlas,
                 &mut renderer,
@@ -1274,7 +1204,6 @@ mod gpu_tests {
 
             let rast_before_shrink = atlas.statistics().glyphs_rasterized;
 
-            // Phase 3: Render steady-state UI frames past STALE_GRACE_TRIMS + SHRINK_HYSTERESIS_TRIMS
             let mut shrink_us = 0u128;
             for _ in 0..(InnerAtlas::STALE_GRACE_TRIMS
                 + InnerAtlas::SHRINK_HYSTERESIS_TRIMS as usize
@@ -1300,7 +1229,6 @@ mod gpu_tests {
             let post_bytes = u64::from(post_stats.mask_size) * u64::from(post_stats.mask_size)
                 + u64::from(post_stats.color_size) * u64::from(post_stats.color_size) * 4;
 
-            // Render one more frame after shrink and verify pixel-exact equality
             render_once(
                 &mut atlas,
                 &mut renderer,
@@ -1346,9 +1274,6 @@ mod gpu_tests {
         eprintln!("TEXT_ATLAS_SHRINK_FRAME_US={shrink_times_us:?}");
     }
 
-    /// A renderer that sat idle while another renderer's frames evicted its
-    /// glyphs and shrank the shared atlas draws the same pixels once it
-    /// prepares again, at scale 1 and 2.
     #[test]
     #[ignore = "requires a Vulkan adapter; run explicitly"]
     fn evicted_glyphs_of_an_idle_renderer_render_identically_after_shrink() {
