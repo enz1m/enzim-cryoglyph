@@ -174,6 +174,7 @@ impl TextRenderer {
                             );
 
                             // instrumentation.
+                            inner.allocated_texels += (width * height) as u64;
                             inner.stats.glyphs_rasterized += 1;
                             inner.stats.glyph_queue_writes += 1;
                             inner.stats.glyph_queue_write_bytes +=
