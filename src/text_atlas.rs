@@ -40,13 +40,6 @@ pub(crate) fn evict_least_recently_used_entry(
     Some((value.atlas_id.unwrap(), texels))
 }
 
-#[cfg(test)]
-pub(crate) fn evict_least_recently_used(
-    glyph_cache: &mut LruCache<CacheKey, GlyphDetails, Hasher>,
-    generation: usize,
-) -> Option<AllocId> {
-    evict_least_recently_used_entry(glyph_cache, generation).map(|(id, _)| id)
-}
 
 /// Cumulative activity counters and current texture sizes for a [`TextAtlas`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
