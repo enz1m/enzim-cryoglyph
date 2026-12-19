@@ -11,7 +11,7 @@ license = "MIT OR Apache-2.0 OR Zlib"
 [dependencies]
 wgpu = { version = "30", git = "https://github.com/enz1m/enzim-wgpu.git", rev = "38c09dc3e4d3e6516cd9fadfbb39527fb79c03fc", default-features = false, features = ["wgsl"] }
 etagere = "0.3"
-cosmic-text = { version = "0.19", git = "https://github.com/enz1m/enzim-cosmic-text.git", rev = "b3dadf223afc4769b50f60d3c6ff516716406ee2" }
+cosmic-text = { version = "0.19", git = "https://github.com/enz1m/enzim-cosmic-text.git", rev = "a9610ccc99adf205fe143b41c651529929537d7f" }
 lru = { version = "0.18.2", default-features = false }
 rustc-hash = "2"
 
