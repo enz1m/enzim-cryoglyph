@@ -9,14 +9,14 @@ homepage = "https://github.com/enz1m/enzim-cryoglyph"
 license = "MIT OR Apache-2.0 OR Zlib"
 
 [dependencies]
-wgpu = { version = "30", git = "https://github.com/enz1m/enzim-wgpu.git", rev = "38c09dc3e4d3e6516cd9fadfbb39527fb79c03fc", default-features = false, features = ["wgsl"] }
+wgpu = { version = "30", git = "https://github.com/enz1m/enzim-wgpu.git", rev = "d75a19b3e11b8ef7395c7796700547c7e7c68887", default-features = false, features = ["wgsl"] }
 etagere = "0.3"
-cosmic-text = { version = "0.19", git = "https://github.com/enz1m/enzim-cosmic-text.git", rev = "a9610ccc99adf205fe143b41c651529929537d7f" }
+cosmic-text = { version = "0.19", git = "https://github.com/enz1m/enzim-cosmic-text.git", rev = "bf7bea0557b43a380a5bbb565cdcee5913afb850" }
 lru = { version = "0.18.2", default-features = false }
 rustc-hash = "2"
 
 [dev-dependencies]
-wgpu = { version = "30", git = "https://github.com/enz1m/enzim-wgpu.git", rev = "38c09dc3e4d3e6516cd9fadfbb39527fb79c03fc", default-features = false, features = ["std", "vulkan"] }
+wgpu = { version = "30", git = "https://github.com/enz1m/enzim-wgpu.git", rev = "d75a19b3e11b8ef7395c7796700547c7e7c68887", default-features = false, features = ["std", "vulkan"] }
 winit = "0.30"
 pollster = "0.4"
 criterion = { version = "0.5", features = ["html_reports"] }

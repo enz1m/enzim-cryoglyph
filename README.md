@@ -24,7 +24,7 @@ Dependencies use public Git sources with full revision pins:
 
 | Dependency | Source revision |
 | --- | --- |
-| [enzim-wgpu](https://github.com/enz1m/enzim-wgpu) | `38c09dc3e4d3e6516cd9fadfbb39527fb79c03fc` |
+| [enzim-wgpu](https://github.com/enz1m/enzim-wgpu) | `d75a19b3e11b8ef7395c7796700547c7e7c68887` |
 | [enzim-cosmic-text](https://github.com/enz1m/enzim-cosmic-text) | `6643670aa62e85c9a4a1a6fcb0424b36e2285ee5` |
 
 Applications using these types directly must use the same Git URL and revision
